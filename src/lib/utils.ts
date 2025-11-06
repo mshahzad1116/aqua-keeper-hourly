@@ -4,6 +4,13 @@ import { twMerge } from "tailwind-merge";
 import { Customer, WaterRecord } from "@/types";
 import * as XLSX from 'xlsx';
 
+
+
+import { Capacitor } from "@capacitor/core";
+import { Filesystem, Directory } from "@capacitor/filesystem";
+import { WaterRecord, Customer } from "@/types";
+
+
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
@@ -42,13 +49,27 @@ export function generateId(): string {
 }
 
 // Export records to Excel
-export function exportRecordsToExcel(records: WaterRecord[], customers: Customer[]) {
+declare global {
+  interface Window {
+    cordova?: any;
+  }
+}
+
+export async function exportRecordsToExcel(
+  records: WaterRecord[],
+  customers: Customer[]
+) {
   // Prepare data for export
   const exportData = records.map(record => {
     const customer = customers.find(c => c.id === record.customerId);
     const startDate = record.startTime || record.timestamp;
-    const endDate = record.endTime || new Date(record.timestamp.getTime() + record.hours * 60 * 60 * 1000);
-    
+    const endDate =
+      record.endTime ||
+      new Date(
+        record.timestamp.getTime() +
+          record.hours * 60 * 60 * 1000
+      );
+
     return {
       'Customer Name': customer?.name || 'Unknown',
       'Start Date': formatDate(startDate),
@@ -59,20 +80,51 @@ export function exportRecordsToExcel(records: WaterRecord[], customers: Customer
       'Rate (Rs.)': record.rate,
       'Total Amount (Rs.)': record.totalAmount,
       'Received Amount (Rs.)': record.receivedAmount || 0,
-      'Remaining Amount (Rs.)': record.remainingAmount || record.totalAmount,
+      'Remaining Amount (Rs.)':
+        record.remainingAmount || record.totalAmount,
       'Notes': record.notes || ''
     };
   });
 
-  // Create worksheet
+  // Create worksheet + workbook
   const ws = XLSX.utils.json_to_sheet(exportData);
-  
-  // Create workbook
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Water Records");
-  
-  // Generate Excel file and trigger download
-  XLSX.writeFile(wb, "Water_Records_Export.xlsx");
+
+  const fileName = `Water_Records_${formatDate(new Date()).replace(/\//g, "-")}.xlsx`;
+
+  // ✅ If Web → normal download
+  if (!Capacitor.isNativePlatform()) {
+    XLSX.writeFile(wb, fileName);
+    return;
+  }
+
+  // ✅ Native Android/iOS → Save to device
+  const base64 = XLSX.write(wb, { type: "base64", bookType: "xlsx" });
+
+  await Filesystem.writeFile({
+    path: fileName,
+    data: base64,
+    directory: Directory.Documents,
+  });
+
+  // Get full native URI
+  const fileUri = await Filesystem.getUri({
+    directory: Directory.Documents,
+    path: fileName,
+  });
+
+  const realPath = fileUri.uri.replace("file://", "");
+
+  // ✅ Open with Excel viewer (or compatible app)
+  window.cordova?.plugins?.fileOpener2.open(
+    realPath,
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    {
+      success: () => console.log("Excel opened"),
+      error: (e: any) => console.log("Error opening Excel", e),
+    }
+  );
 }
 
 // Mock data functions for initial development

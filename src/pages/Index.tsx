@@ -15,7 +15,8 @@ const Index = () => {
   const [chartPeriod, setChartPeriod] = useState<Period>('week');
   
   // Calculate total stats
-  const totalRevenue = records.reduce((sum, record) => sum + record.totalAmount, 0);
+  //const totalRevenue = records.reduce((sum, record) => sum + record.totalAmount, 0);
+  const totalRevenue = records.reduce((sum, record) => sum + record.remainingAmount, 0);
   const totalHours = records.reduce((sum, record) => sum + record.hours, 0);
 
   // Get the customer name for the most recent record
@@ -50,7 +51,7 @@ const Index = () => {
             <Card className="glass-card border-water-200">
               <CardHeader className="flex flex-row items-center justify-between pb-2">
                 <CardTitle className="text-sm font-medium text-water-600">
-                  Total Revenue
+                  Amount Receivable 
                 </CardTitle>
                 <CreditCard className="h-4 w-4 text-water-500" />
               </CardHeader>

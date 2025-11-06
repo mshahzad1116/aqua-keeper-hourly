@@ -1,97 +1,116 @@
-
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import { formatDate, formatTime, formatCurrency } from "@/lib/utils";
+import { Filesystem, Directory } from "@capacitor/filesystem";
+import { Capacitor } from "@capacitor/core";
+import { formatDate, formatCurrency } from "@/lib/utils";
 import { Customer, WaterRecord } from "@/types";
 
-// Helper function to format hours and minutes
+declare global {
+  interface Window {
+    cordova?: any;
+  }
+}
+
 const formatDuration = (hours: number) => {
-  const wholeHours = Math.floor(hours);
-  const minutes = Math.round((hours - wholeHours) * 60);
-  return `${wholeHours}h ${minutes}m`;
+  const h = Math.floor(hours);
+  const m = Math.round((hours - h) * 60);
+  return `${h}h ${m}m`;
 };
 
-export const exportRecordsToPdf = (
+export const exportRecordsToPdf = async (
   records: WaterRecord[],
   customers: Customer[],
   title: string = "Water Supply Records"
 ) => {
   const doc = new jsPDF();
-  
-  // Add title
+
   doc.setFontSize(18);
   doc.text(title, 14, 22);
-  
-  // Add date
+
   doc.setFontSize(11);
   doc.text(`Generated on ${formatDate(new Date())}`, 14, 30);
-  
-  // Calculate summary data
-  const summaryData = records.reduce(
-    (acc, record) => {
-      return {
-        totalHours: acc.totalHours + record.hours,
-        totalAmount: acc.totalAmount + record.totalAmount,
-        receivedAmount: acc.receivedAmount + (record.receivedAmount || 0),
-        remainingAmount: acc.remainingAmount + (record.remainingAmount || record.totalAmount - (record.receivedAmount || 0)),
-      };
-    },
-    {
-      totalHours: 0,
-      totalAmount: 0,
-      receivedAmount: 0,
-      remainingAmount: 0,
-    }
+
+  const summary = records.reduce(
+    (a, r) => ({
+      totalHours: a.totalHours + r.hours,
+      totalAmount: a.totalAmount + r.totalAmount,
+      receivedAmount: a.receivedAmount + (r.receivedAmount || 0),
+      remainingAmount:
+        a.remainingAmount +
+        (r.remainingAmount || r.totalAmount - (r.receivedAmount || 0)),
+    }),
+    { totalHours: 0, totalAmount: 0, receivedAmount: 0, remainingAmount: 0 }
   );
-  
-  // Prepare table data
-  const tableColumn = [
-    "Date", 
-    "Customer", 
-    "Duration", 
-    "Rate", 
-    "Total", 
-    "Received", 
-    "Remaining"
-  ];
-  
-  const tableRows = records.map((record) => {
-    const customer = customers.find((c) => c.id === record.customerId);
-    const startDate = record.startTime || record.timestamp;
-    
+
+  const tableColumn = ["Date", "Customer", "Duration", "Rate", "Total", "Received", "Remaining"];
+
+  const tableRows = records.map((r) => {
+    const c = customers.find((x) => x.id === r.customerId);
+    const date = r.startTime || r.timestamp;
+
     return [
-      formatDate(startDate),
-      customer?.name || "Unknown",
-      formatDuration(record.hours),
-      formatCurrency(record.rate),
-      formatCurrency(record.totalAmount),
-      formatCurrency(record.receivedAmount || 0),
-      formatCurrency(record.remainingAmount || record.totalAmount - (record.receivedAmount || 0)),
+      formatDate(date),
+      c?.name || "Unknown",
+      formatDuration(r.hours),
+      formatCurrency(r.rate),
+      formatCurrency(r.totalAmount),
+      formatCurrency(r.receivedAmount || 0),
+      formatCurrency(
+        r.remainingAmount || r.totalAmount - (r.receivedAmount || 0)
+      ),
     ];
   });
-  
-  // Add summary row
+
   tableRows.push([
     "",
     "TOTAL",
-    formatDuration(summaryData.totalHours),
+    formatDuration(summary.totalHours),
     "",
-    formatCurrency(summaryData.totalAmount),
-    formatCurrency(summaryData.receivedAmount),
-    formatCurrency(summaryData.remainingAmount),
+    formatCurrency(summary.totalAmount),
+    formatCurrency(summary.receivedAmount),
+    formatCurrency(summary.remainingAmount),
   ]);
-  
-  // Generate the PDF table
+
   autoTable(doc, {
     head: [tableColumn],
     body: tableRows,
     startY: 40,
     styles: { fontSize: 9 },
-    headStyles: { fillColor: [100, 149, 237] },
-    footStyles: { fillColor: [240, 248, 255], fontStyle: "bold" },
-    alternateRowStyles: { fillColor: [240, 248, 255] },
   });
-  
-  // Save the PDF
-  doc.save(`${title.replace(/\s+/g, "_")}_${formatDate(new Date()).replace(/\//g, "-")}.pdf`);
+
+  const fileName = `${title.replace(/\s+/g, "_")}_${formatDate(new Date())
+    .replace(/\//g, "-")}.pdf`;
+
+  // ✅ If Web → normal browser download
+  if (!Capacitor.isNativePlatform()) {
+    doc.save(fileName);
+    return;
+  }
+
+  // ✅ Native (Android / iOS)
+  const pdfBase64 = doc.output("datauristring").split(",")[1];
+
+  await Filesystem.writeFile({
+    path: fileName,
+    data: pdfBase64,
+    directory: Directory.Documents,
+  });
+
+  // Convert to native URI path
+  const fileUri = await Filesystem.getUri({
+    directory: Directory.Documents,
+    path: fileName,
+  });
+
+  const realPath = fileUri.uri.replace("file://", "");
+
+  // ✅ Open with system PDF viewer
+  window.cordova?.plugins?.fileOpener2.open(
+    realPath,
+    "application/pdf",
+    {
+      error: (e: any) => console.log("File open error", e),
+      success: () => console.log("PDF opened"),
+    }
+  );
 };
